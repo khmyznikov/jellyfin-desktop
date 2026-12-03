@@ -112,8 +112,6 @@ jobs:
   build-arm64:
     name: Build native Windows ARM64
     runs-on: windows-11-arm
-    env:
-      QT_ARM64_VERSION: "6.11.3"
     steps:
     - uses: actions/checkout@v7
       with:
@@ -122,45 +120,32 @@ jobs:
       with:
         python-version: "3.13"
         architecture: arm64
-    - name: Install native ARM64 Qt
-      shell: pwsh
-      run: |
-        $PSNativeCommandUseErrorActionPreference = $true
-        $qtDirectory = Join-Path $env:RUNNER_TEMP 'qt'
-        python -m pip install --quiet aqtinstall==3.3.0
-        python -m aqt install-qt windows_arm64 desktop $env:QT_ARM64_VERSION win64_msvc2022_arm64 -m qtwebchannel qtpositioning qttasktree -O $qtDirectory
-        $sevenZip = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
-        if (-not (Test-Path -LiteralPath $sevenZip)) {
-          $sevenZip = (Get-Command 7z.exe).Source
-        }
-        .\dev\windows\install-qtwebengine-arm64.ps1 -Version $env:QT_ARM64_VERSION -QtDirectory $qtDirectory -SevenZip $sevenZip
-        "QT_ROOT_DIR=$qtDirectory\$env:QT_ARM64_VERSION\msvc2022_arm64" >> $env:GITHUB_ENV
-    - name: Install native ARM64 libmpv
-      shell: pwsh
-      run: |
-        # The SourceForge ARM64 builds disable the OpenGL support used by the stock renderer.
-        $archive = Join-Path $env:RUNNER_TEMP 'libmpv-arm64.zip'
-        Invoke-WebRequest 'https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.0-aarch64-w64-mingw32-gpl.zip' -OutFile $archive
-        if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '839e0f93492f2d4e66e6f2db3058000158de5935a4606863d419f5934d183932') {
-          throw 'ARM64 libmpv archive checksum mismatch.'
-        }
-        Expand-Archive -LiteralPath $archive -DestinationPath 'build\arm64\mpv'
+    - name: Install Inno Setup 6 for ARM64 packaging
+      shell: powershell
+      run: choco install innosetup --version=6.6.1 -y --allow-downgrade
+    - name: Set up native ARM64 dependencies
+      shell: cmd
+      run: call dev\windows\setup.bat
     - name: Compile Jellyfin Desktop for ARM64
       shell: cmd
-      run: |
-        set "VS_PATH="
-        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath`) do set "VS_PATH=%%i"
-        if not defined VS_PATH (
-          echo Native ARM64 MSVC build tools not found. 1>&2
-          exit /b 1
-        )
-        call "%VS_PATH%\VC\Auxiliary\Build\vcvarsarm64.bat" || exit /b 1
-        cd build\arm64 || exit /b 1
-        pwsh -NoProfile -Command "$exports = & dumpbin /nologo /exports 'mpv\libmpv-2.dll'; if ($LASTEXITCODE) { exit $LASTEXITCODE }; $names = @($exports | ForEach-Object { if ($_ -match '^\s+\d+\s+[0-9A-F]+\s+[0-9A-F]+\s+(\w+)') { $Matches[1] } }); if (-not $names.Count) { throw 'No libmpv exports found.' }; @('LIBRARY libmpv-2.dll', 'EXPORTS') + $names | Set-Content -Encoding ascii -LiteralPath 'mpv\mpv.def'" || exit /b 1
-        lib /def:mpv\mpv.def /out:mpv\libmpv-2.dll.lib /MACHINE:ARM64 || exit /b 1
-        set "MPV_DIR=%CD%\mpv"
-        cmake -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DQTROOT=%QT_ROOT_DIR:\=/%" ^
-          "-DMPV_INCLUDE_DIR=%MPV_DIR:\=/%/include" "-DMPV_LIBRARY=%MPV_DIR:\=/%/libmpv-2.dll.lib" ^
-          -DCHECK_FOR_UPDATES=ON -DUSE_STATIC_MPVQT=ON ..\.. || exit /b 1
-        cmake --build . --target JellyfinDesktop || exit /b 1
-        dumpbin /nologo /headers "src\Jellyfin Desktop.exe" | findstr /C:"AA64 machine (ARM64)"
+      run: call dev\windows\build.bat
+    - name: Test native ARM64 with WARP
+      shell: cmd
+      env:
+        QSG_RHI_PREFER_SOFTWARE_RENDERER: "1"
+      run: call dev\windows\test.bat --no-tests=error
+    - name: Create ARM64 installer and portable ZIP
+      shell: cmd
+      run: call dev\windows\bundle.bat
+    - name: Archive ARM64 installer
+      uses: actions/upload-artifact@v7
+      with:
+        name: windows-arm64-installer
+        path: build/arm64/JellyfinDesktop-*-arm64.exe
+        if-no-files-found: error
+    - name: Archive ARM64 portable ZIP
+      uses: actions/upload-artifact@v7
+      with:
+        name: windows-arm64-portable
+        path: build/arm64/JellyfinDesktop-*-arm64.zip
+        if-no-files-found: error

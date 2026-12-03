@@ -40,7 +40,11 @@ foreach ($archive in $package[0].DownloadableArchives.Split(',')) {
     }
 
     Invoke-WebRequest -UseBasicParsing $url -OutFile $destination
-    if ((Get-FileHash -LiteralPath $destination -Algorithm SHA1).Hash -ne $checksum) {
+    $stream = [IO.File]::OpenRead($destination)
+    $sha1 = [Security.Cryptography.SHA1]::Create()
+    try { $hash = [BitConverter]::ToString($sha1.ComputeHash($stream)).Replace('-', '') }
+    finally { $stream.Dispose(); $sha1.Dispose() }
+    if ($hash -ne $checksum) {
         throw "Checksum mismatch for $destination"
     }
     & $SevenZip x $destination "-o$qtRoot" -y -bso0

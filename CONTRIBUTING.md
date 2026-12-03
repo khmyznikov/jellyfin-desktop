@@ -29,6 +29,12 @@ cd build
 ./tests/test_systemcomponent
 ```
 
+On Windows, `dev\windows\test.bat` selects the native build and sets the Qt/mpv
+runtime paths. ARM64 builds also run `test_mpvd3d11`, which checks video pixels,
+orientation, resizing, and renderer recreation with the same mpv core. It
+requires Direct3D 11 hardware or WARP; set `QSG_RHI_PREFER_SOFTWARE_RENDERER=1`
+to select WARP.
+
 ### Writing Tests
 
 Tests are located in the `tests/` directory. To add a new test:
